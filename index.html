@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NodePulse — Ambassador Dashboard (v0.1)</title>
+  <style>
+    body{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial;margin:0;background:#0f172a;color:#e6eef8}
+    .wrap{max-width:980px;margin:40px auto;padding:24px;background:linear-gradient(180deg,#071028 0%, #0b1530 100%);border-radius:12px;box-shadow:0 8px 30px rgba(2,6,23,.6)}
+    header{display:flex;align-items:center;justify-content:space-between;gap:16px}
+    h1{margin:0;font-size:20px}
+    .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:18px}
+    .card{padding:14px;border-radius:10px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.03)}
+    .small{font-size:13px;color:#9fb0d6}
+    .big{font-size:28px;font-weight:700}
+    #leaderboard li{margin-bottom:6px}
+    button{background:#2563eb;color:white;border:0;padding:8px 12px;border-radius:8px;cursor:pointer}
+    footer{font-size:12px;color:#93b1d8;margin-top:18px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>NodePulse — Ambassador Dashboard (v0.1)</h1>
+        <div class="small">Live snapshot of $NODE & NodeOps metrics • Deploy on Autogen: autogen.nodeops.network</div>
+      </div>
+      <div style="text-align:right">
+        <div class="small">Version</div>
+        <div class="big" id="ver">v0.1</div>
+      </div>
+    </header>
+
+    <div class="cards">
+      <div class="card">
+        <div class="small">$NODE Price (CoinGecko)</div>
+        <div class="big" id="node-price">Loading…</div>
+        <div class="small" id="node-change"></div>
+      </div>
+
+      <div class="card">
+        <div class="small">NodeOps — 30d Fees (DeFiLlama)</div>
+        <div class="big" id="fees-30d">Loading…</div>
+        <div class="small">Cumulative fees: <span id="cum-fees">—</span></div>
+      </div>
+
+      <div class="card">
+        <div class="small">Autogen Deploys</div>
+        <div class="big" id="deploys">—</div>
+        <div class="small">Use Autogen to publish templates & earn $NODE</div>
+      </div>
+
+      <div class="card">
+        <div class="small">Ambassador Leaderboard (manual)</div>
+        <ol id="leaderboard"></ol>
+        <input id="name" placeholder="Name" style="padding:6px;border-radius:6px;border:1px solid #1f2a44" />
+        <input id="points" placeholder="Points" type="number" style="padding:6px;border-radius:6px;border:1px solid #1f2a44;width:80px" />
+        <button id="addBtn">Add / Update</button>
+      </div>
+    </div>
+
+    <footer>
+      Data sources: CoinGecko (public API) and DeFiLlama protocol page. Metrics are public and auto-refresh. 
+    </footer>
+  </div>
+
+<script>
+/* ========== Config: endpoints used ========== */
+/* CoinGecko coin slug for NodeOps: "node-2" (we use market data) */
+const COINGECKO_URL = 'https://api.coingecko.com/api/v3/coins/node-2?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false&sparkline=false';
+
+/* DeFiLlama preview protocol endpoint for NodeOps (public) */
+const DEFI_LLAMA_URL = 'https://preview.dl.llama.fi/protocol/nodeops';
+
+/* ========== Helpers ========== */
+function fmtUSD(n){ return n===null||n===undefined? '—' : '$' + (Number(n).toLocaleString(undefined,{maximumFractionDigits:2})); }
+
+/* fetch CoinGecko price */
+async function loadPrice(){
+  try{
+    const res = await fetch(COINGECKO_URL);
+    const j = await res.json();
+    const price = j.market_data.current_price.usd;
+    const change24 = j.market_data.price_change_percentage_24h.toFixed(2);
+    document.getElementById('node-price').textContent = fmtUSD(price);
+    document.getElementById('node-change').textContent = (change24>=0? '▲ ':'▼ ') + Math.abs(change24) + '% (24h)';
+  }catch(err){
+    console.error(err);
+    document.getElementById('node-price').textContent = 'error';
+  }
+}
+
+/* fetch DefiLlama protocol info (fees/revenue) */
+async function loadDefiLlama(){
+  try{
+    const res = await fetch(DEFI_LLAMA_URL);
+    const j = await res.json();
+    // the preview endpoint returns keys like metrics or fees; try common fields
+    const fees30 = j['30dFees'] || j.metrics?.['fees_30d'] || j.fees_30d || j['fees_30d'] || j['revenue']?.['30d'] || null;
+    const cumFees = j.cumulative_fees || j.cumulativeFees || j.cumulative || j.cumulative_revenue || j['cumulativeFees'] || j.cumulative || j.cumulative_revenue || j.cumulative_revenue;
+    // fallback: search in object
+    const fallback30 = j['30d'] || j.tvl || null;
+    document.getElementById('fees-30d').textContent = fees30 ? fmtUSD(fees30) : (j.fees_30d? fmtUSD(j.fees_30d) : '—');
+    document.getElementById('cum-fees').textContent = cumFees ? fmtUSD(cumFees) : '—';
+    // if deploys or metrics exist show them
+    const deploys = j.deploys || j.deployment_count || j['deploy_count'] || '—';
+    document.getElementById('deploys').textContent = deploys;
+  }catch(err){
+    console.error(err);
+    document.getElementById('fees-30d').textContent = 'error';
+  }
+}
+
+/* Simple local leaderboard (stores in localStorage for v0.1) */
+function renderLeaderboard(){
+  const raw = localStorage.getItem('nodepulse_leaderboard');
+  const list = raw ? JSON.parse(raw) : [];
+  const ol = document.getElementById('leaderboard');
+  ol.innerHTML = '';
+  list.sort((a,b)=> b.points - a.points);
+  list.forEach(p=>{
+    const li = document.createElement('li');
+    li.textContent = `${p.name} — ${p.points} pts`;
+    ol.appendChild(li);
+  });
+}
+document.getElementById('addBtn').addEventListener('click', ()=>{
+  const name = document.getElementById('name').value.trim();
+  const points = parseInt(document.getElementById('points').value||'0');
+  if(!name) return alert('Enter a name');
+  const raw = localStorage.getItem('nodepulse_leaderboard');
+  const list = raw? JSON.parse(raw):[];
+  const idx = list.findIndex(x=>x.name.toLowerCase()===name.toLowerCase());
+  if(idx>=0) list[idx].points = points; else list.push({name,points});
+  localStorage.setItem('nodepulse_leaderboard', JSON.stringify(list));
+  renderLeaderboard();
+  document.getElementById('name').value=''; document.getElementById('points').value='';
+});
+
+/* initial load */
+loadPrice();
+loadDefiLlama();
+renderLeaderboard();
+
+/* auto-refresh every 90 seconds */
+setInterval(loadPrice, 90000);
+setInterval(loadDefiLlama, 90000);
+</script>
+</body>
+</html>
